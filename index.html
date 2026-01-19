@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Pocket Necro</title>
+<style>
+body{background:#0d0d0d;color:#e6e6e6;font-family:Arial;padding:20px}
+h1{color:#b30000}
+button,input{padding:8px;margin:6px 0;background:#222;color:#eee;border:1px solid #444;width:100%}
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#b30000">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+.card{border:1px solid #444;background:#1a1a1a;padding:10px;margin-bottom:10px}
+.hidden{display:none}
+</style>
+</head>
+<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("service-worker.js");
+}
+</script>
+<body>
+
+<!-- HUB -->
+<div id="hub">
+<h1>🕯️ Pocket Necro</h1>
+
+<div class="card">
+Niv <span id="pLevel"></span> |
+XP <span id="pXP"></span>/<span id="pXPMax"></span><br>
+❤️ <span id="pHP"></span>/<span id="pHPMax"></span> |
+⚔️ <span id="pATK"></span><br>
+🩸 Âmes <span id="soulsUI"></span> |
+☠️ Cicatrices <span id="scarsUI"></span><br>
+🌒 Puissance <span id="powerUI"></span>x
+</div>
+
+<p>Combat n° <span id="fightCount"></span></p>
+
+<input id="nameInput" placeholder="Nom de l’ennemi">
+<button onclick="startCombat()">Traquer</button>
+<button onclick="heal()">🩸 Rituel de saignée (2 âmes)</button>
+<button onclick="openRituals()">🔮 Autel des rituels</button>
+
+<div id="mortBtn" class="hidden">
+<hr>
+<button onclick="startFinal()">☠️ Affronter la Mort</button>
+</div>
+</div>
+
+<!-- COMBAT -->
+<div id="combat" class="hidden">
+<h1 id="combatTitle">⚔️ Combat</h1>
+<div id="combatLog"></div>
+<button onclick="attack()">Attaquer</button>
+<button onclick="useSkill()">🕯️ Rituel noir</button>
+<button onclick="flee()">Fuir</button>
+</div>
+
+<!-- CHOIX -->
+<div id="choice" class="hidden">
+<h1>⚖️ Destin de l’âme</h1>
+<button onclick="purify()">✨ Purifier</button>
+<button onclick="sacrifice()">☠️ Sacrifier</button>
+</div>
+
+<!-- RITUELS -->
+<div id="rituals" class="hidden card">
+<h1>🔮 Autel des rituels</h1>
+<button onclick="buyRitual('hp')">🩸 +10 PV (10 âmes)</button>
+<button onclick="buyRitual('atk')">🗡️ +2 ATK (12 âmes)</button>
+<button onclick="buyRitual('night')">🌒 Bonus nocturne +0.2 (15 âmes)</button>
+<button onclick="buyRitual('armor')">☠️ -1 dégât reçu (14 âmes)</button>
+<hr>
+<button onclick="closeRituals()">⬅️ Retour</button>
+</div>
+
+<!-- FIN -->
+<div id="final" class="hidden card">
+<h1 id="finalTitle"></h1>
+<p id="finalText"></p>
+<button onclick="newGamePlus()">New Game +</button>
+<button onclick="resetGame()">Nouvelle partie</button>
+</div>
+
+<script>
+/* ===== ÉTAT ===== */
+let player={level:1,xp:0,hp:50,hpMax:50,atk:8};
+let souls=0,scars=0,fightCounter=0;
+let sacrificeCount=0,purifyCount=0,fleeCount=0;
+let enemy=null,skillUsed=false;
+let rituals={hp:false,atk:false,night:false,armor:false};
+let ngPlus=JSON.parse(localStorage.getItem("ngPlus"))||0;
+
+/* ===== COMBAT ===== */
+function startCombat(){
+ let name=nameInput.value.trim(); if(!name)return;
+ fightCounter++; skillUsed=false;
+ let miniBoss=fightCounter%5===0;
+
+ enemy={
+  name,
+  hp:miniBoss?40+fightCounter*2:20+fightCounter*2,
+  hpMax:miniBoss?40+fightCounter*2:20+fightCounter*2,
+  atk:miniBoss?8+fightCounter:5+fightCounter,
+  final:false
+ };
+
+ hub.classList.add("hidden");
+ combat.classList.remove("hidden");
+ combatTitle.textContent=miniBoss?"☠️ Mini-boss":"⚔️ Combat";
+ combatLog.innerHTML="";
+ log(`⚔️ ${enemy.name}`);
+ updateLog();
+
+ if(fightCounter>=15) mortBtn.classList.remove("hidden");
+}
+
+function attack(){
+ let dmg=Math.round(player.atk*getPower());
+ enemy.hp-=dmg;
+ log(`🗡️ ${dmg} dégâts`);
+ if(enemy.hp<=0)return victory();
+ enemyAttack();
+}
+
+function useSkill(){
+ if(skillUsed)return;
+ skillUsed=true;
+ enemy.hp-=12;
+ player.hp=Math.min(player.hp+5,player.hpMax);
+ log("🕯️ Rituel noir");
+ if(enemy.hp<=0)return victory();
+ enemyAttack();
+}
+
+function enemyAttack(){
+ let dmg=enemy.atk;
+ if(rituals.armor)dmg=Math.max(1,dmg-1);
+ player.hp-=dmg;
+ log(`💥 ${dmg} dégâts`);
+ if(player.hp<=0){
+  if(enemy.final)return deathFinal();
+  return death();
+ }
+ updateLog();
+}
+
+function flee(){
+ fleeCount++;
+ endToHub();
+}
+
+/* ===== VICTOIRE ===== */
+function victory(){
+ if(enemy.final)return victoryFinal();
+ player.xp+=enemy.hpMax>50?12:5;
+ checkLevel();
+ combat.classList.add("hidden");
+ choice.classList.remove("hidden");
+}
+
+/* ===== CHOIX ===== */
+function purify(){souls+=3;purifyCount++;endToHub();}
+function sacrifice(){souls+=1;sacrificeCount++;endToHub();}
+
+/* ===== HUB ===== */
+function endToHub(){
+ combat.classList.add("hidden");
+ choice.classList.add("hidden");
+ hub.classList.remove("hidden");
+ let miss=player.hpMax-player.hp;
+ player.hp=Math.min(player.hp+Math.ceil(miss*0.3),player.hpMax);
+ updateUI();
+}
+
+/* ===== SOIN ===== */
+function heal(){
+ if(souls<2||player.hp>=player.hpMax)return;
+ souls-=2;
+ player.hp=Math.min(player.hp+Math.ceil(player.hpMax*0.25),player.hpMax);
+ updateUI();
+}
+
+/* ===== MORT ===== */
+function death(){
+ scars++;
+ player.hp=player.hpMax;
+ endToHub();
+}
+
+/* ===== NIVEAU ===== */
+function checkLevel(){
+ let need=player.level*10;
+ if(player.xp>=need){
+  player.xp-=need;
+  player.level++;
+  player.hpMax+=5;
+  player.atk++;
+  player.hp=player.hpMax;
+ }
+}
+
+/* ===== RITUELS ===== */
+function openRituals(){
+ hub.classList.add("hidden");
+ ritualsDiv.classList.remove("hidden");
+}
+function closeRituals(){
+ ritualsDiv.classList.add("hidden");
+ hub.classList.remove("hidden");
+ updateUI();
+}
+function buyRitual(type){
+ let cost={hp:10,atk:12,night:15,armor:14};
+ if(rituals[type]||souls<cost[type])return;
+ souls-=cost[type];
+ rituals[type]=true;
+ if(type==="hp")player.hpMax+=10;
+ if(type==="atk")player.atk+=2;
+ updateUI();
+}
+
+/* ===== LA MORT ===== */
+function startFinal(){
+ hub.classList.add("hidden");
+ combat.classList.remove("hidden");
+ combatTitle.textContent="☠️ LA MORT";
+ skillUsed=false;
+
+ enemy={
+  name:"La Mort",
+  final:true,
+  hp:100+scars*10,
+  hpMax:100+scars*10,
+  atk:12+sacrificeCount*2+ngPlus*2
+ };
+
+ combatLog.innerHTML="";
+ log("☠️ La Mort se dresse devant toi.");
+ updateLog();
+}
+
+function victoryFinal(){
+ combat.classList.add("hidden");
+ final.classList.remove("hidden");
+ finalTitle.textContent="Tu as vaincu la Mort";
+ finalText.textContent="Tu ne l’as pas détruite. Tu l’as portée.";
+}
+
+function deathFinal(){
+ combat.classList.add("hidden");
+ final.classList.remove("hidden");
+ finalTitle.textContent="La Mort te reprend";
+ finalText.textContent="Tu n’étais qu’un emprunteur.";
+}
+
+/* ===== NG+ ===== */
+function newGamePlus(){
+ ngPlus++;
+ localStorage.setItem("ngPlus",ngPlus);
+ resetRun();
+}
+function resetRun(){
+ player={level:1,xp:0,hp:50,hpMax:50,atk:8};
+ souls=0;scars=0;fightCounter=0;
+ sacrificeCount=0;purifyCount=0;fleeCount=0;
+ rituals={hp:false,atk:false,night:false,armor:false};
+ final.classList.add("hidden");
+ mortBtn.classList.add("hidden");
+ hub.classList.remove("hidden");
+ updateUI();
+}
+function resetGame(){
+ localStorage.clear();
+ location.reload();
+}
+
+/* ===== UI ===== */
+function log(t){combatLog.innerHTML+=`<p>${t}</p>`;}
+function updateLog(){
+ log(`❤️ Toi ${player.hp}/${player.hpMax}`);
+ log(`❤️ ${enemy.name} ${enemy.hp}/${enemy.hpMax}`);
+}
+function updateUI(){
+ pLevel.textContent=player.level;
+ pXP.textContent=player.xp;
+ pXPMax.textContent=player.level*10;
+ pHP.textContent=player.hp;
+ pHPMax.textContent=player.hpMax;
+ pATK.textContent=player.atk;
+ soulsUI.textContent=souls;
+ scarsUI.textContent=scars;
+ fightCount.textContent=fightCounter;
+ powerUI.textContent=getPower().toFixed(2);
+}
+function getPower(){
+ let h=new Date().getHours();
+ let base=0.5+Math.abs(12-h)/12;
+ if(rituals.night)base+=0.2;
+ return base+ngPlus*0.05;
+}
+
+const ritualsDiv=document.getElementById("rituals");
+updateUI();
+</script>
+</body>
+</html>
